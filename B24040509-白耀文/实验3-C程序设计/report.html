@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Linux 实验三报告 - B24040509 白耀文</title>
+<style>
+@page { size: A4; margin: 18mm 15mm; }
+* { box-sizing: border-box; }
+body {
+  font-family: "Microsoft YaHei", "SimSun", sans-serif;
+  font-size: 11pt; line-height: 1.6; color: #1a1a1a;
+  max-width: 900px; margin: 0 auto; padding: 30px 36px 60px;
+}
+h1 { font-size: 20pt; color: #1a3a6b; border-bottom: 3px solid #1a3a6b; padding-bottom: 8px; margin: 22px 0 14px; }
+h2 { font-size: 15pt; color: #22518c; border-left: 5px solid #22518c; padding-left: 10px; margin: 18px 0 10px; }
+h3 { font-size: 12.5pt; color: #333; margin: 14px 0 8px; }
+p { margin: 6px 0; text-align: justify; }
+code { font-family: Consolas, "Courier New", monospace; background: #f2f4f7; padding: 1px 4px; border-radius: 3px; font-size: 10pt; }
+pre { background: #1e2229; color: #d4d8e0; padding: 12px 14px; border-radius: 6px; overflow-x: auto; white-space: pre; font-size: 9.5pt; line-height: 1.45; }
+pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+img { display: block; max-width: 100%; height: auto; margin: 12px auto; border: 1px solid #ccc; border-radius: 4px; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 10pt; }
+th, td { border: 1px solid #999; padding: 6px 8px; text-align: left; }
+th { background: #e8eef6; }
+blockquote { border-left: 4px solid #888; color: #555; margin: 8px 0; padding: 6px 12px; background: #f7f7f7; }
+hr { border: none; border-top: 1px solid #ddd; margin: 18px 0; }
+ul, ol { margin: 6px 0 6px 22px; }
+li { margin: 3px 0; }
+@media print { body { max-width: none; padding: 0; } pre { white-space: pre-wrap; word-break: break-all; } }
+</style>
+</head>
+<body>
+<h1 id="linux-c">Linux 实验报告（实验三：C 程序设计实验）</h1>
+<p><strong>学号：</strong> B24040509　　<strong>姓名：</strong> 白耀文<br />
+<strong>课程：</strong> GNU/Linux 操作系统　　<strong>实验日期：</strong> 2026-12-09<br />
+<strong>环境：</strong> VMware Ubuntu 虚拟机（Ubuntu 25.10，内核 6.17.0-41，IP 192.168.85.128），物理机通过 SSH（PuTTY / Xshell）远程连接操作<br />
+<strong>工具链：</strong> gcc 15.2.0、GNU Make 4.4.1</p>
+<hr />
+<h2 id="_1">实验目的</h2>
+<p>进一步巩固 C 程序设计语言基本语法，加深对所学知识的理解；同时掌握用 <code>make</code> 管理「编译 → 链接」两步流程，理解 <code>.o</code> 中间文件的作用与清理方法。</p>
+<h2 id="_2">实验要求</h2>
+<ol>
+<li>编写一 C 程序，采用标准 I/O 库显示文本文件的内容。该程序的编译和链接用 <code>make</code> 工具实现，要求<strong>先产生 <code>.o</code> 文件，再产生可执行文件</strong>，并且 makefile 中具备<strong>删除中间文件（<code>.o</code>）</strong>的功能。</li>
+<li>编写一 C 程序，显示当前目录下的所有文件名。编译链接要求同上。</li>
+<li>编写一个 C 程序，改变当前进程的工作目录。编译链接要求同上。</li>
+</ol>
+<h2 id="_3">实验目录结构</h2>
+<p>三道题各自独立成一个子目录，每道题都有自己的源文件与 Makefile，便于分别演示 <code>make</code> 的两步构建和 <code>clean</code>：</p>
+<pre><code>~/exp3_c/
+├── 01_showfile/   showfile.c    Makefile    → showfile
+├── 02_listdir/    listdir.c     Makefile    → listdir
+└── 03_chdir/      chdir_demo.c  Makefile    → chdir_demo
+</code></pre>
+<blockquote>
+<p>说明：三份 Makefile 结构完全一致，只有 <code>TARGET</code> / <code>OBJS</code> / 源文件名不同，因此三者可以互相印证；第 (4) 节用 <code>showfile</code> 演示 make 的依赖行为。</p>
+</blockquote>
+<hr />
+<h2 id="1-io">一、第 (1) 题：采用标准 I/O 库显示文本文件内容</h2>
+<h3 id="11">1.1 设计思路</h3>
+<ul>
+<li>用 <code>&lt;stdio.h&gt;</code> 的 <code>fopen()</code> 以只读方式打开文件，<code>fgets()</code> 逐行读入缓冲区，<code>fputs()</code> 写到标准输出，<code>fclose()</code> 关闭——全程只用<strong>标准 I/O 库</strong>，不调用 <code>open/read/write</code> 等系统调用。</li>
+<li>用 <code>ferror(fp)</code> 区分「正常读到 EOF」和「读取过程中出错」：如果只判断 <code>fgets()</code> 返回 NULL，两者会被混为一谈。</li>
+<li>命令行参数给出文件名；文件打不开时用 <code>perror()</code> 输出具体原因（如 <code>No such file or directory</code>），而不是直接崩溃。</li>
+</ul>
+<p><strong>为什么逐行而不是一次性读入整个文件？</strong> <code>fgets()</code> + 固定缓冲区使内存占用与文件大小无关，可以正确显示任意大的文本文件；若用 <code>fread()</code> 一次性读入，就必须先 <code>fseek/ftell</code> 求长度再分配内存，遇到管道、设备文件还会失效。</p>
+<h3 id="12-showfilec">1.2 源程序 <code>showfile.c</code></h3>
+<pre><code class="language-c">/* 实验三 (1)：采用标准 I/O 库显示文本文件的内容
+ * 用法：./showfile &lt;text-file&gt;
+ * 说明：只使用 &lt;stdio.h&gt; 提供的 fopen / fgets / fputs / fclose 等标准 I/O 函数。
+ */
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+int main(int argc, char *argv[])
+{
+    FILE *fp;
+    char buf[1024];
+
+    if (argc != 2) {
+        fprintf(stderr, &quot;Usage: %s &lt;text-file&gt;\n&quot;, argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    fp = fopen(argv[1], &quot;r&quot;);
+    if (fp == NULL) {
+        perror(&quot;fopen&quot;);
+        return EXIT_FAILURE;
+    }
+
+    /* 逐行读取并写到标准输出，直到 EOF */
+    while (fgets(buf, sizeof(buf), fp) != NULL) {
+        fputs(buf, stdout);
+    }
+
+    /* 区分「正常读到 EOF」和「读取过程中出错」 */
+    if (ferror(fp)) {
+        perror(&quot;fgets&quot;);
+        fclose(fp);
+        return EXIT_FAILURE;
+    }
+
+    fclose(fp);
+    return EXIT_SUCCESS;
+}
+</code></pre>
+<h3 id="13-makefile-o-clean">1.3 Makefile（先 <code>.o</code>，再可执行文件，带 <code>clean</code>）</h3>
+<pre><code class="language-makefile"># 实验三 (1) 的 Makefile
+# 要求：先编译产生 .o 中间文件，再链接产生可执行文件；clean 能删除 .o
+CC      = gcc
+CFLAGS  = -Wall -Wextra -O2
+TARGET  = showfile
+OBJS    = showfile.o
+
+all: $(TARGET)
+
+# 链接阶段：由 .o 生成可执行文件
+$(TARGET): $(OBJS)
+    $(CC) $(CFLAGS) -o $@ $(OBJS)
+
+# 编译阶段：由 .c 生成 .o（中间文件）
+$(OBJS): showfile.c
+    $(CC) $(CFLAGS) -c -o $@ $&lt;
+
+# 删除中间文件 .o（可执行文件保留）
+clean:
+    rm -f $(OBJS)
+
+# 删除中间文件及可执行文件
+cleanall: clean
+    rm -f $(TARGET)
+
+.PHONY: all clean cleanall
+</code></pre>
+<p><strong>依赖链说明：</strong> <code>all → $(TARGET) → $(OBJS) → showfile.c</code>。make 发现 <code>showfile.o</code> 不存在或比 <code>showfile.c</code> 旧时，先执行 <code>gcc -c</code> 生成 <code>.o</code>；随后发现目标 <code>showfile</code> 需要该 <code>.o</code>，再执行 <code>gcc -o</code> 链接。这样就把「编译」和「链接」拆成了两条显式规则，满足题目「先产生 .o，再产生可执行文件」的要求。</p>
+<blockquote>
+<p>备选方案：也可以把 <code>showfile</code> 直接写成 <code>gcc -o showfile showfile.c</code>（一步生成），但那样不会留下 <code>.o</code>，无法演示中间文件，也无法在多源文件项目中做到「改一个 .c 只重编一个 .o」。所以本实验刻意分两步。</p>
+<p>常见坑：Makefile 的命令行必须以 <strong>Tab</strong> 开头，用空格会得到 <code>missing separator</code> 错误；<code>clean</code> 用 <code>rm -f</code> 而不是 <code>rm</code>，避免文件不存在时报错中断。</p>
+</blockquote>
+<h3 id="14">1.4 编译与运行结果</h3>
+<p>先准备测试文本文件 <code>sample.txt</code>，然后：</p>
+<pre><code class="language-bash">$ make cleanall &amp;&amp; make
+rm -f showfile.o
+rm -f showfile
+gcc -Wall -Wextra -O2 -c -o showfile.o showfile.c
+gcc -Wall -Wextra -O2 -o showfile showfile.o
+
+$ ls -l showfile.o showfile   (intermediate .o exists)
+-rwxrwxr-x 1 ubuntu ubuntu 16472 Dec  9 23:10 showfile
+-rw-rw-r-- 1 ubuntu ubuntu  2912 Dec  9 23:10 showfile.o
+
+$ ./showfile sample.txt
+GNU/Linux Experiment 3
+Student: B24040509  Bai Yaowen
+This text is displayed by showfile using standard I/O (fopen/fgets/fputs).
+Line 4: make builds showfile.o first, then links the executable showfile.
+
+$ ./showfile no_such_file.txt   (error handling)
+fopen: No such file or directory
+
+$ make clean                   (delete intermediate .o)
+rm -f showfile.o
+$ ls -l                      (showfile kept, showfile.o removed)
+total 32
+-rw-rw-r-- 1 ubuntu ubuntu   598 Dec  9 23:10 Makefile
+-rw-rw-r-- 1 ubuntu ubuntu   203 Dec  9 23:10 sample.txt
+-rwxrwxr-x 1 ubuntu ubuntu 16472 Dec  9 23:10 showfile
+-rw-rw-r-- 1 ubuntu ubuntu   901 Dec  9 23:10 showfile.c
+</code></pre>
+<p><img alt="题1 编译、运行与 clean" src="screenshots/01_exp3_showfile.png" /></p>
+<h3 id="15">1.5 结果分析</h3>
+<p><code>make</code> 的输出顺序是先 <code>gcc -c</code> 后 <code>gcc -o</code>，且 <code>ls</code> 证实 <code>showfile.o</code> 与 <code>showfile</code> 同时存在，说明两步构建生效；<code>make clean</code> 后 <code>.o</code> 消失而可执行文件仍在，说明 <code>clean</code> 确实只删除中间文件（题目要求的正是这一点）。程序输出与 <code>sample.txt</code> 原文完全一致，错误处理分支也给出了正确的系统错误说明。编译加了 <code>-Wall -Wextra</code> 但没有任何警告。</p>
+<hr />
+<h2 id="2">二、第 (2) 题：显示当前目录下的所有文件名</h2>
+<h3 id="21">2.1 设计思路</h3>
+<ul>
+<li><strong>标准 C 库本身没有目录操作接口</strong>，<code>fopen()</code> 只能打开普通文件流，不能读目录。因此目录遍历必须使用 POSIX 的 <code>&lt;dirent.h&gt;</code>：<code>opendir()</code> → <code>readdir()</code> → <code>closedir()</code>。这是本题与第 (1) 题最本质的区别，也是必须写进报告的一个知识点。</li>
+<li>默认列出当前目录 <code>"."</code>；也允许通过 <code>argv[1]</code> 指定其它目录（本实验用 <code>/etc</code> 做了第二组验证）。</li>
+<li><code>readdir()</code> 会返回 <code>.</code> 和 <code>..</code> 两个伪条目，用 <code>strcmp</code> 跳过，只列出真正的文件名。</li>
+<li>用 <code>d_type</code> 顺带显示文件类型；考虑到部分文件系统（如某些网络/旧式文件系统）会返回 <code>DT_UNKNOWN</code>，此时回退用 <code>lstat()</code> + <code>S_ISDIR/S_ISREG/S_ISLNK</code> 判断，避免类型显示错误。</li>
+</ul>
+<h3 id="22-listdirc">2.2 源程序 <code>listdir.c</code></h3>
+<pre><code class="language-c">/* 实验三 (2)：显示当前目录下的所有文件名
+ * 用法：./listdir [directory]   省略参数时默认当前目录 &quot;.&quot;
+ * 说明：标准 C 库没有目录操作接口，目录遍历使用 POSIX 的 &lt;dirent.h&gt;。
+ *       d_type 在少数文件系统上为 DT_UNKNOWN，此时用 lstat() 兜底判断类型。
+ */
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+#include &lt;dirent.h&gt;
+#include &lt;sys/stat.h&gt;
+
+static const char *type_name(const char *path, const struct dirent *ent)
+{
+    struct stat st;
+    char full[4096];
+
+    switch (ent-&gt;d_type) {
+    case DT_DIR: return &quot;directory&quot;;
+    case DT_REG: return &quot;regular file&quot;;
+    case DT_LNK: return &quot;symlink&quot;;
+    default:     break;
+    }
+
+    /* d_type 不可用时（DT_UNKNOWN 等），回退到 lstat */
+    if (snprintf(full, sizeof(full), &quot;%s/%s&quot;, path, ent-&gt;d_name) &gt;= (int)sizeof(full))
+        return &quot;other&quot;;
+    if (lstat(full, &amp;st) != 0)
+        return &quot;unknown&quot;;
+    if (S_ISDIR(st.st_mode))  return &quot;directory&quot;;
+    if (S_ISREG(st.st_mode))  return &quot;regular file&quot;;
+    if (S_ISLNK(st.st_mode))  return &quot;symlink&quot;;
+    return &quot;other&quot;;
+}
+
+int main(int argc, char *argv[])
+{
+    const char *path = (argc &gt; 1) ? argv[1] : &quot;.&quot;;
+    DIR *dir;
+    struct dirent *ent;
+    int count = 0;
+
+    dir = opendir(path);
+    if (dir == NULL) {
+        perror(&quot;opendir&quot;);
+        return EXIT_FAILURE;
+    }
+
+    printf(&quot;Directory listing of \&quot;%s\&quot;:\n&quot;, path);
+    printf(&quot;%-4s %-34s %s\n&quot;, &quot;No.&quot;, &quot;Name&quot;, &quot;Type&quot;);
+    printf(&quot;---------------------------------------------------------------\n&quot;);
+
+    while ((ent = readdir(dir)) != NULL) {
+        /* 跳过 . 与 .. 两个特殊条目，只列出实际文件名 */
+        if (strcmp(ent-&gt;d_name, &quot;.&quot;) == 0 || strcmp(ent-&gt;d_name, &quot;..&quot;) == 0)
+            continue;
+        printf(&quot;%-4d %-34s %s\n&quot;, ++count, ent-&gt;d_name, type_name(path, ent));
+    }
+
+    if (closedir(dir) != 0) {
+        perror(&quot;closedir&quot;);
+        return EXIT_FAILURE;
+    }
+
+    printf(&quot;---------------------------------------------------------------\n&quot;);
+    printf(&quot;Total: %d entries\n&quot;, count);
+    return EXIT_SUCCESS;
+}
+</code></pre>
+<h3 id="23-makefile">2.3 Makefile</h3>
+<p>与第 (1) 题结构相同，仅替换目标名与源文件名：</p>
+<pre><code class="language-makefile">CC      = gcc
+CFLAGS  = -Wall -Wextra -O2
+TARGET  = listdir
+OBJS    = listdir.o
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+    $(CC) $(CFLAGS) -o $@ $(OBJS)
+
+$(OBJS): listdir.c
+    $(CC) $(CFLAGS) -c -o $@ $&lt;
+
+clean:
+    rm -f $(OBJS)
+
+cleanall: clean
+    rm -f $(TARGET)
+
+.PHONY: all clean cleanall
+</code></pre>
+<h3 id="24">2.4 编译与运行结果</h3>
+<pre><code class="language-bash">$ make cleanall &amp;&amp; make
+rm -f listdir.o
+rm -f listdir
+gcc -Wall -Wextra -O2 -c -o listdir.o listdir.c
+gcc -Wall -Wextra -O2 -o listdir listdir.o
+
+$ ls -l listdir.o listdir
+-rwxrwxr-x 1 ubuntu ubuntu 16472 Dec  9 23:10 listdir
+-rw-rw-r-- 1 ubuntu ubuntu  4536 Dec  9 23:10 listdir.o
+
+$ ./listdir                     (default: current directory)
+Directory listing of &quot;.&quot;:
+No.  Name                               Type
+---------------------------------------------------------------
+1    listdir.o                          regular file
+2    listdir                            regular file
+3    Makefile                           regular file
+4    listdir.c                          regular file
+---------------------------------------------------------------
+Total: 4 entries
+
+$ ./listdir /etc | head -12     (another directory, first 12 lines)
+Directory listing of &quot;/etc&quot;:
+No.  Name                               Type
+---------------------------------------------------------------
+1    logrotate.d                        directory
+2    gnutls                             directory
+3    wgetrc                             regular file
+4    gprofng.rc                         regular file
+5    protocols                          regular file
+6    usb_modeswitch.d                   directory
+7    fstab                              regular file
+8    sysstat                            directory
+9    modules-load.d                     directory
+
+$ make clean &amp;&amp; ls -l
+rm -f listdir.o
+total 28
+-rw-rw-r-- 1 ubuntu ubuntu   595 Dec  9 23:10 Makefile
+-rwxrwxr-x 1 ubuntu ubuntu 16472 Dec  9 23:10 listdir
+-rw-rw-r-- 1 ubuntu ubuntu  2118 Dec  9 23:10 listdir.c
+</code></pre>
+<p><img alt="题2 编译、运行与 clean" src="screenshots/02_exp3_listdir.png" /></p>
+<h3 id="25">2.5 结果分析</h3>
+<p>默认参数下列出了当前目录的 4 个文件（含刚生成的 <code>listdir.o</code>，证明 <code>.o</code> 是真实存在的中间文件），传入 <code>/etc</code> 时能正确列出系统目录内容并区分目录与普通文件。跳过了 <code>.</code> 和 <code>..</code>，统计数与实际条目一致。</p>
+<blockquote>
+<p>备选方案：直接 <code>system("ls -1")</code> 也能列出文件名，但那是调用外部命令而不是用 C 程序完成，无法体现目录 I/O 的编程接口，也不可移植。因此采用 <code>opendir/readdir</code>。</p>
+</blockquote>
+<hr />
+<h2 id="3">三、第 (3) 题：改变当前进程的工作目录</h2>
+<h3 id="31">3.1 设计思路</h3>
+<ul>
+<li>用 <code>getcwd()</code> 打印改变前的工作目录，用 <code>chdir(argv[1])</code> 改变<strong>当前进程</strong>的工作目录，再用 <code>getcwd()</code> 打印改变后的目录，形成前后对比。</li>
+<li>为了证明 chdir 真的生效，而不是只改了一个字符串变量，程序接着用<strong>相对路径</strong> <code>fopen("chdir_proof.txt", "w")</code> 创建文件；相对路径是以进程 cwd 为基准解析的，文件落在 <code>/tmp</code> 就证明 cwd 已经改变。</li>
+<li>失败时用 <code>strerror(errno)</code> 给出原因（如目标目录不存在）。</li>
+</ul>
+<p><strong>重要概念：工作目录是进程私有属性。</strong> 子进程（本程序）的 <code>chdir()</code> 只影响自己，父 shell 的 cwd 不会变化；这也是为什么在 shell 里执行 <code>cd</code> 必须由 shell 自己实现（内建命令），而不能做成一个外部程序。本实验在程序前后各执行一次 <code>pwd</code> 来验证这一点。</p>
+<h3 id="32-chdir_democ">3.2 源程序 <code>chdir_demo.c</code></h3>
+<pre><code class="language-c">/* 实验三 (3)：改变当前进程的工作目录
+ * 用法：./chdir_demo &lt;target-directory&gt;
+ * 说明：用 getcwd() 打印改变前后的 cwd，用 chdir() 改变本进程工作目录，
+ *       再在新目录下创建文件，证明 cwd 确实已改变。
+ *       注意：cwd 是进程私有属性，本程序结束后父 shell 的 cwd 不受影响。
+ */
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;string.h&gt;
+#include &lt;errno.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;limits.h&gt;
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+int main(int argc, char *argv[])
+{
+    char cwd[PATH_MAX];
+    const char *target;
+    FILE *fp;
+
+    if (argc != 2) {
+        fprintf(stderr, &quot;Usage: %s &lt;target-directory&gt;\n&quot;, argv[0]);
+        return EXIT_FAILURE;
+    }
+    target = argv[1];
+
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        perror(&quot;getcwd (before)&quot;);
+        return EXIT_FAILURE;
+    }
+    printf(&quot;Before chdir(): cwd = %s\n&quot;, cwd);
+
+    /* 改变当前进程的工作目录 */
+    if (chdir(target) != 0) {
+        fprintf(stderr, &quot;chdir(\&quot;%s\&quot;) failed: %s\n&quot;, target, strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        perror(&quot;getcwd (after)&quot;);
+        return EXIT_FAILURE;
+    }
+    printf(&quot;After  chdir(): cwd = %s\n&quot;, cwd);
+
+    /* 相对路径 &quot;chdir_proof.txt&quot; 会落在新的工作目录下 */
+    fp = fopen(&quot;chdir_proof.txt&quot;, &quot;w&quot;);
+    if (fp == NULL) {
+        perror(&quot;fopen (in new cwd)&quot;);
+        return EXIT_FAILURE;
+    }
+    fputs(&quot;This file was created in the new working directory.\n&quot;, fp);
+    fclose(fp);
+    printf(&quot;Created \&quot;chdir_proof.txt\&quot; in the new cwd.\n&quot;);
+
+    return EXIT_SUCCESS;
+}
+</code></pre>
+<h3 id="33-makefile">3.3 Makefile</h3>
+<pre><code class="language-makefile">CC      = gcc
+CFLAGS  = -Wall -Wextra -O2
+TARGET  = chdir_demo
+OBJS    = chdir_demo.o
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+    $(CC) $(CFLAGS) -o $@ $(OBJS)
+
+$(OBJS): chdir_demo.c
+    $(CC) $(CFLAGS) -c -o $@ $&lt;
+
+clean:
+    rm -f $(OBJS)
+
+cleanall: clean
+    rm -f $(TARGET)
+
+.PHONY: all clean cleanall
+</code></pre>
+<h3 id="34">3.4 编译与运行结果</h3>
+<pre><code class="language-bash">$ make cleanall &amp;&amp; make
+rm -f chdir_demo.o
+rm -f chdir_demo
+gcc -Wall -Wextra -O2 -c -o chdir_demo.o chdir_demo.c
+gcc -Wall -Wextra -O2 -o chdir_demo chdir_demo.o
+
+$ ls -l chdir_demo.o chdir_demo
+-rwxrwxr-x 1 ubuntu ubuntu 16616 Dec  9 23:10 chdir_demo
+-rw-rw-r-- 1 ubuntu ubuntu  4104 Dec  9 23:10 chdir_demo.o
+
+$ pwd                           (parent shell, before)
+/home/ubuntu/exp3_c/03_chdir
+$ ./chdir_demo /tmp
+Before chdir(): cwd = /home/ubuntu/exp3_c/03_chdir
+After  chdir(): cwd = /tmp
+Created &quot;chdir_proof.txt&quot; in the new cwd.
+$ pwd                           (parent shell, after - UNCHANGED)
+/home/ubuntu/exp3_c/03_chdir
+
+$ ls -l /tmp/chdir_proof.txt &amp;&amp; cat /tmp/chdir_proof.txt
+-rw-rw-r-- 1 ubuntu ubuntu 52 Dec  9 23:10 /tmp/chdir_proof.txt
+This file was created in the new working directory.
+
+$ ./chdir_demo /no/such/dir       (error handling)
+Before chdir(): cwd = /home/ubuntu/exp3_c/03_chdir
+chdir(&quot;/no/such/dir&quot;) failed: No such file or directory
+
+$ make clean &amp;&amp; ls -l
+rm -f chdir_demo.o
+total 28
+-rw-rw-r-- 1 ubuntu ubuntu   604 Dec  9 23:10 Makefile
+-rwxrwxr-x 1 ubuntu ubuntu 16616 Dec  9 23:10 chdir_demo
+-rw-rw-r-- 1 ubuntu ubuntu  1675 Dec  9 23:10 chdir_demo.c
+</code></pre>
+<p><img alt="题3 编译、运行与 clean" src="screenshots/03_exp3_chdir.png" /></p>
+<h3 id="35">3.5 结果分析</h3>
+<p><code>Before/After</code> 两行显示 cwd 从 <code>/home/ubuntu/exp3_c/03_chdir</code> 变为 <code>/tmp</code>；<code>/tmp/chdir_proof.txt</code> 被成功创建并读出，说明相对路径确实基于新的 cwd 解析——chdir 生效。程序结束后父 shell 的 <code>pwd</code> 仍是原目录，验证了「cwd 是进程私有属性」。传入不存在的目录时程序输出明确的错误原因并失败退出，而不是继续执行后续创建文件的逻辑。</p>
+<hr />
+<h2 id="make">四、make 的两步构建与依赖行为验证</h2>
+<p>以第 (1) 题为例，进一步验证 make 的时间戳依赖与 <code>clean</code> 语义：</p>
+<pre><code class="language-bash">$ make                          (nothing to do: target is up to date)
+make: Nothing to be done for 'all'.
+
+$ touch showfile.c &amp;&amp; make     (re-compile .o, then re-link)
+gcc -Wall -Wextra -O2 -c -o showfile.o showfile.c
+gcc -Wall -Wextra -O2 -o showfile showfile.o
+
+$ make cleanall &amp;&amp; ls -l        (cleanall removes .o AND executable)
+rm -f showfile.o
+rm -f showfile
+total 12
+-rw-rw-r-- 1 ubuntu ubuntu 598 Dec  9 23:10 Makefile
+-rw-rw-r-- 1 ubuntu ubuntu 203 Dec  9 23:10 sample.txt
+-rw-rw-r-- 1 ubuntu ubuntu 901 Dec  9 23:10 showfile.c
+</code></pre>
+<p><img alt="make 依赖行为验证" src="screenshots/04_exp3_make_dep.png" /></p>
+<p><strong>分析：</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">操作</th>
+<th style="text-align: left;">make 的行为</th>
+<th style="text-align: left;">原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">首次 <code>make</code></td>
+<td style="text-align: left;">先 <code>gcc -c</code> 生成 <code>.o</code>，再 <code>gcc -o</code> 链接</td>
+<td style="text-align: left;">目标与依赖都不存在，按依赖链自底向上执行</td>
+</tr>
+<tr>
+<td style="text-align: left;">再次 <code>make</code></td>
+<td style="text-align: left;"><code>Nothing to be done for 'all'</code></td>
+<td style="text-align: left;">目标时间戳新于所有依赖，无需重建</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>touch showfile.c</code> 后 <code>make</code></td>
+<td style="text-align: left;">重新编译 <code>.o</code> 并重新链接</td>
+<td style="text-align: left;"><code>.c</code> 比 <code>.o</code> 新 → 重编 <code>.o</code>；<code>.o</code> 又比目标新 → 重新链接</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>make clean</code></td>
+<td style="text-align: left;">只删 <code>.o</code></td>
+<td style="text-align: left;">题目要求的「删除中间文件」</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>make cleanall</code></td>
+<td style="text-align: left;">删 <code>.o</code> 与可执行文件</td>
+<td style="text-align: left;">额外提供的完整清理</td>
+</tr>
+</tbody>
+</table>
+<p>这正是把编译拆成两步的价值：源文件改动只触发受影响的目标文件重编，多源文件项目可以显著减少重复编译。</p>
+<h3 id="_4">最终重建与源码目录树</h3>
+<pre><code class="language-bash">$ find ~/exp3_c -maxdepth 2 -type f | sort
+/home/ubuntu/exp3_c/01_showfile/Makefile
+/home/ubuntu/exp3_c/01_showfile/sample.txt
+/home/ubuntu/exp3_c/01_showfile/showfile
+/home/ubuntu/exp3_c/01_showfile/showfile.c
+/home/ubuntu/exp3_c/01_showfile/showfile.o
+/home/ubuntu/exp3_c/02_listdir/Makefile
+/home/ubuntu/exp3_c/02_listdir/listdir
+/home/ubuntu/exp3_c/02_listdir/listdir.c
+/home/ubuntu/exp3_c/02_listdir/listdir.o
+/home/ubuntu/exp3_c/03_chdir/Makefile
+/home/ubuntu/exp3_c/03_chdir/chdir_demo
+/home/ubuntu/exp3_c/03_chdir/chdir_demo.c
+/home/ubuntu/exp3_c/03_chdir/chdir_demo.o
+</code></pre>
+<p>在演示完 <code>clean</code> / <code>cleanall</code> 之后，三个目录都重新 <code>make</code> 了一次，最终保留 <code>.o</code> + 可执行文件，便于检查。</p>
+<p><img alt="最终重建与源码目录树" src="screenshots/05_exp3_tree.png" /></p>
+<hr />
+<h2 id="_5">五、实验中遇到的问题与解决</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">问题</th>
+<th style="text-align: left;">原因</th>
+<th style="text-align: left;">解决</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Makefile 命令若用空格缩进会报 <code>missing separator</code></td>
+<td style="text-align: left;">make 要求命令行以 Tab 开头</td>
+<td style="text-align: left;">所有配方行统一用 Tab，编译前逐一检查</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>rm</code> 在文件不存在时报错中断</td>
+<td style="text-align: left;"><code>make clean</code> 可能在没有 <code>.o</code> 时执行</td>
+<td style="text-align: left;">改用 <code>rm -f</code>，并把 <code>clean</code> / <code>cleanall</code> 声明为 <code>.PHONY</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">标准 C 库无法读目录</td>
+<td style="text-align: left;"><code>&lt;stdio.h&gt;</code> 没有目录操作接口</td>
+<td style="text-align: left;">改用 POSIX <code>&lt;dirent.h&gt;</code>，并对 <code>DT_UNKNOWN</code> 用 <code>lstat()</code> 兜底</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>chdir()</code> 后父 shell 目录似乎没变</td>
+<td style="text-align: left;">cwd 是进程私有属性，不是全局变量</td>
+<td style="text-align: left;">在程序内用 <code>getcwd()</code> 前后对比 + 相对路径创建文件来证明；并在报告里说明这一概念</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>readdir()</code> 会返回 <code>.</code> 和 <code>..</code></td>
+<td style="text-align: left;">这两个是目录伪条目</td>
+<td style="text-align: left;">用 <code>strcmp</code> 跳过，只统计真实文件名</td>
+</tr>
+<tr>
+<td style="text-align: left;">需要区分「读到文件尾」和「读出错」</td>
+<td style="text-align: left;"><code>fgets()</code> 返回 NULL 有两种可能</td>
+<td style="text-align: left;">用 <code>ferror(fp)</code> 判定，并 <code>perror()</code> 输出原因</td>
+</tr>
+</tbody>
+</table>
+<p>此外，三份源码都带中文注释，Ubuntu 下 gcc 以 UTF-8 处理源码，加 <code>-Wall -Wextra</code> 编译无任何警告；截图含对齐表格，渲染时选用等宽字体以保证列对齐。</p>
+<hr />
+<h2 id="_6">六、实验小结</h2>
+<ol>
+<li>三个 C 程序分别覆盖了<strong>标准 I/O 文件读取</strong>、<strong>POSIX 目录遍历</strong>、<strong>进程工作目录</strong>三类 Linux 系统编程基础接口，并都在真实 Ubuntu 虚拟机上编译运行通过。</li>
+<li>三份 Makefile 都严格按「<code>.c</code> → <code>.o</code> → 可执行文件」的依赖链组织，<code>make</code> 输出可清楚看到先 <code>gcc -c</code> 后 <code>gcc -o</code>；<code>clean</code> 只删除 <code>.o</code>，另设 <code>cleanall</code> 做完整清理，满足题目对中间文件的要求。</li>
+<li>通过 <code>make clean &amp;&amp; make</code>、<code>touch</code> 后重编、<code>make</code> 空转三组对比，直观验证了 make 基于时间戳的增量构建机制，也理解了保留 <code>.o</code> 的工程意义。</li>
+<li>理解了两个容易混淆的概念：标准 C 库与 POSIX 接口的边界（目录操作属于后者）、进程工作目录的私有性（<code>cd</code> 必须是 shell 内建命令）。</li>
+</ol>
+<p><strong>交付物：</strong> 本报告 <code>Experiment3_B24040509白耀文.md</code>、HTML 预览 <code>report.html</code>、<code>screenshots/</code> 下 5 张终端截图，以及虚拟机 <code>~/exp3_c/</code> 下的 3 组源程序与 Makefile。</p>
+</body>
+</html>
